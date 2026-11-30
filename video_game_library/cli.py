@@ -1,11 +1,12 @@
 from __future__ import annotations
-from pathlib import Path
 
 from collections.abc import Callable
-from typing import TextIO
+from pathlib import Path
 import sys
+from typing import TextIO
 
 from video_game_library import messages, validators
+from video_game_library.library_service import LibraryService, ServiceResult
 from video_game_library.models import VideoGame
 from video_game_library.storage import DEFAULT_STORAGE_PATH, StorageManager
 
@@ -41,6 +42,7 @@ class LibraryCLI:
         self.input_fn: InputFn = input_fn or (lambda prompt: input(prompt))
         self.output_fn: OutputFn = output_fn or print
         self.games: list[VideoGame] = []
+        self.service = LibraryService(self.games)
 
     def _emit_menu(self) -> None:
         for line in MENU_LINES:
@@ -49,22 +51,81 @@ class LibraryCLI:
     def _prompt(self, label: str) -> str:
         return self.input_fn(f"{label}: ")
 
-    def _commit_mutation(
-        self,
-        apply_fn: Callable[[], None],
-        rollback_fn: Callable[[], None],
-        success_message: str,
-    ) -> None:
-        apply_fn()
-        if not self.storage.save(self.games):
-            rollback_fn()
-            self.output_fn(messages.ERR_UNABLE_TO_SAVE)
-            return
-        self.output_fn(success_message)
+    def _sync_games(self, games: list[VideoGame]) -> None:
+        self.games = games
+        self.service.games = self.games
 
-    def _handle_placeholder(self, option: str) -> None:
-        # Stubs for upcoming FR-01..FR-12 implementations (T-06..T-11)
-        _ = option
+    def _finalize_result(
+        self,
+        result: ServiceResult,
+        rollback_fn: Callable[[], None] | None = None,
+    ) -> None:
+        if not result.ok:
+            if rollback_fn is not None:
+                rollback_fn()
+            self.output_fn(result.message)
+            return
+
+        if result.changed:
+            if not self.storage.save(self.games):
+                if rollback_fn is not None:
+                    rollback_fn()
+                self.output_fn(messages.ERR_UNABLE_TO_SAVE)
+                return
+
+        self.output_fn(result.message)
+
+    def _handle_add_game(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        snapshot = list(self.games)
+
+        def rollback() -> None:
+            self._sync_games(snapshot)
+
+        result = self.service.add_game(raw_title)
+        self._finalize_result(result, rollback_fn=rollback)
+
+    def _handle_rename_game(self) -> None:
+        raw_current = self._prompt("Enter current game title")
+        game = self.service.find_game_by_title(raw_current)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        old_title = game.title
+        raw_new = self._prompt("Enter new game title")
+
+        def rollback() -> None:
+            game.title = old_title
+
+        result = self.service.rename_game(raw_current, raw_new)
+        self._finalize_result(result, rollback_fn=rollback)
+
+    def _handle_remove_game(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        game = self.service.find_game_by_title(raw_title)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        game_index = self.games.index(game)
+        removed_game = game
+        raw_confirm = self._prompt(messages.PROMPT_CONFIRM_REMOVE_GAME)
+
+        def rollback() -> None:
+            if removed_game not in self.games:
+                self.games.insert(game_index, removed_game)
+
+        result = self.service.confirm_and_remove_game(raw_title, raw_confirm)
+        self._finalize_result(result, rollback_fn=rollback)
+
+    def _handle_option(self, option: str) -> None:
+        if option == "1":
+            self._handle_add_game()
+        elif option == "2":
+            self._handle_rename_game()
+        elif option == "3":
+            self._handle_remove_game()
 
     def run(self) -> int:
         load_result = self.storage.load()
@@ -75,10 +136,10 @@ class LibraryCLI:
             self.output_fn(messages.ERR_SAVED_DATA_INVALID)
             return 1
         if load_result.status == "missing":
-            self.games = []
+            self._sync_games([])
             self.output_fn(messages.MSG_NO_SAVED_LIBRARY)
         else:
-            self.games = load_result.games
+            self._sync_games(load_result.games)
             self.output_fn(messages.MSG_LIBRARY_LOADED)
 
         while True:
@@ -91,7 +152,7 @@ class LibraryCLI:
             if choice == "0":
                 self.output_fn(messages.MSG_GOODBYE)
                 return 0
-            self._handle_placeholder(choice)
+            self._handle_option(choice)
 
 
 def main(
