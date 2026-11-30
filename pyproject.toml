@@ -1,0 +1,11 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["video_game_library"]
+omit = ["video_game_library/__init__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
