@@ -119,6 +119,38 @@ class LibraryCLI:
         result = self.service.confirm_and_remove_game(raw_title, raw_confirm)
         self._finalize_result(result, rollback_fn=rollback)
 
+    def _handle_add_tag(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        game = self.service.find_game_by_title(raw_title)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        old_tags = list(game.tags)
+        raw_tag = self._prompt("Enter tag")
+
+        def rollback() -> None:
+            game.tags = old_tags
+
+        result = self.service.add_tag(raw_title, raw_tag)
+        self._finalize_result(result, rollback_fn=rollback)
+
+    def _handle_remove_tag(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        game = self.service.find_game_by_title(raw_title)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        old_tags = list(game.tags)
+        raw_tag = self._prompt("Enter tag")
+
+        def rollback() -> None:
+            game.tags = old_tags
+
+        result = self.service.remove_tag(raw_title, raw_tag)
+        self._finalize_result(result, rollback_fn=rollback)
+
     def _handle_option(self, option: str) -> None:
         if option == "1":
             self._handle_add_game()
@@ -126,6 +158,10 @@ class LibraryCLI:
             self._handle_rename_game()
         elif option == "3":
             self._handle_remove_game()
+        elif option == "4":
+            self._handle_add_tag()
+        elif option == "5":
+            self._handle_remove_tag()
 
     def run(self) -> int:
         load_result = self.storage.load()

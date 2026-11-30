@@ -74,3 +74,39 @@ class LibraryService:
 
         self.games.remove(game)
         return ServiceResult(ok=True, message=messages.MSG_GAME_REMOVED, changed=True)
+
+    def add_tag(self, raw_title: str, raw_tag: str) -> ServiceResult:
+        game = self.find_game_by_title(raw_title)
+        if game is None:
+            return ServiceResult(ok=False, message=messages.ERR_GAME_NOT_FOUND)
+
+        valid, err_msg, tag = validators.validate_tag_for_add(raw_tag)
+        if not valid or tag is None:
+            return ServiceResult(ok=False, message=err_msg)
+
+        tag_key = tag.casefold()
+        for existing in game.tags:
+            if existing.casefold() == tag_key:
+                return ServiceResult(ok=False, message=messages.ERR_TAG_DUPLICATE)
+
+        game.tags.append(tag)
+        return ServiceResult(ok=True, message=messages.MSG_TAG_ADDED, changed=True)
+
+    def remove_tag(self, raw_title: str, raw_tag: str) -> ServiceResult:
+        game = self.find_game_by_title(raw_title)
+        if game is None:
+            return ServiceResult(ok=False, message=messages.ERR_GAME_NOT_FOUND)
+
+        valid, err_msg, tag = validators.validate_tag_for_remove(raw_tag)
+        if not valid or tag is None:
+            return ServiceResult(ok=False, message=err_msg)
+
+        tag_key = tag.casefold()
+        for idx, existing in enumerate(game.tags):
+            if existing.casefold() == tag_key:
+                game.tags.pop(idx)
+                return ServiceResult(
+                    ok=True, message=messages.MSG_TAG_REMOVED, changed=True
+                )
+
+        return ServiceResult(ok=False, message=messages.ERR_TAG_NOT_ASSIGNED)
