@@ -3,7 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from video_game_library import messages, validators
-from video_game_library.models import VideoGame
+from video_game_library.models import GameStatus, VideoGame
+
+_ALLOWED_MANUAL_TRANSITIONS: dict[GameStatus, frozenset[GameStatus]] = {
+    GameStatus.NOT_STARTED: frozenset(),
+    GameStatus.PLAYING: frozenset({GameStatus.COMPLETED, GameStatus.ABANDONED}),
+    GameStatus.COMPLETED: frozenset({GameStatus.PLAYING}),
+    GameStatus.ABANDONED: frozenset({GameStatus.PLAYING}),
+}
 
 
 @dataclass
@@ -110,3 +117,53 @@ class LibraryService:
                 )
 
         return ServiceResult(ok=False, message=messages.ERR_TAG_NOT_ASSIGNED)
+
+    def update_game_status(
+        self,
+        raw_title: str,
+        raw_status: str,
+        raw_reset_confirmation: str | None = None,
+    ) -> ServiceResult:
+        game = self.find_game_by_title(raw_title)
+        if game is None:
+            return ServiceResult(ok=False, message=messages.ERR_GAME_NOT_FOUND)
+
+        target_status = validators.parse_status(raw_status)
+        if target_status is None:
+            return ServiceResult(ok=False, message=messages.ERR_INVALID_STATUS)
+
+        if target_status == game.status:
+            return ServiceResult(
+                ok=True, message=messages.MSG_STATUS_ALREADY_SET, changed=False
+            )
+
+        if (
+            game.status == GameStatus.NOT_STARTED
+            and target_status == GameStatus.PLAYING
+        ):
+            return ServiceResult(
+                ok=False, message=messages.ERR_START_WITH_PLAYING_TIME
+            )
+
+        if target_status == GameStatus.NOT_STARTED:
+            confirmed = validators.parse_yn(raw_reset_confirmation or "")
+            if confirmed is None:
+                return ServiceResult(ok=False, message=messages.ERR_INVALID_YN)
+            if not confirmed:
+                return ServiceResult(
+                    ok=True, message=messages.MSG_OPERATION_CANCELLED, changed=False
+                )
+            game.status = GameStatus.NOT_STARTED
+            game.playing_time = 0
+            game.rating = None
+            return ServiceResult(
+                ok=True, message=messages.MSG_PROGRESS_RESET, changed=True
+            )
+
+        if target_status not in _ALLOWED_MANUAL_TRANSITIONS[game.status]:
+            return ServiceResult(
+                ok=False, message=messages.ERR_INVALID_STATUS_TRANSITION
+            )
+
+        game.status = target_status
+        return ServiceResult(ok=True, message=messages.MSG_STATUS_UPDATED, changed=True)

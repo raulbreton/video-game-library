@@ -7,7 +7,7 @@ from typing import TextIO
 
 from video_game_library import messages, validators
 from video_game_library.library_service import LibraryService, ServiceResult
-from video_game_library.models import VideoGame
+from video_game_library.models import GameStatus, VideoGame
 from video_game_library.storage import DEFAULT_STORAGE_PATH, StorageManager
 
 InputFn = Callable[[str], str]
@@ -151,6 +151,34 @@ class LibraryCLI:
         result = self.service.remove_tag(raw_title, raw_tag)
         self._finalize_result(result, rollback_fn=rollback)
 
+    def _handle_update_status(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        game = self.service.find_game_by_title(raw_title)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        raw_status = self._prompt("Enter new status")
+        target_status = validators.parse_status(raw_status)
+        raw_confirm: str | None = None
+        if (
+            target_status == GameStatus.NOT_STARTED
+            and game.status != GameStatus.NOT_STARTED
+        ):
+            raw_confirm = self._prompt(messages.PROMPT_CONFIRM_RESET_PROGRESS)
+
+        old_status = game.status
+        old_time = game.playing_time
+        old_rating = game.rating
+
+        def rollback() -> None:
+            game.status = old_status
+            game.playing_time = old_time
+            game.rating = old_rating
+
+        result = self.service.update_game_status(raw_title, raw_status, raw_confirm)
+        self._finalize_result(result, rollback_fn=rollback)
+
     def _handle_option(self, option: str) -> None:
         if option == "1":
             self._handle_add_game()
@@ -162,6 +190,8 @@ class LibraryCLI:
             self._handle_add_tag()
         elif option == "5":
             self._handle_remove_tag()
+        elif option == "6":
+            self._handle_update_status()
 
     def run(self) -> int:
         load_result = self.storage.load()
