@@ -179,6 +179,28 @@ class LibraryCLI:
         result = self.service.update_game_status(raw_title, raw_status, raw_confirm)
         self._finalize_result(result, rollback_fn=rollback)
 
+    def _handle_register_playing_time(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        game = self.service.find_game_by_title(raw_title)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        if game.status in (GameStatus.COMPLETED, GameStatus.ABANDONED):
+            self.output_fn(messages.ERR_REGISTER_TIME_REQUIRES_PLAYING)
+            return
+
+        raw_minutes = self._prompt("Enter session duration in minutes")
+        old_status = game.status
+        old_time = game.playing_time
+
+        def rollback() -> None:
+            game.status = old_status
+            game.playing_time = old_time
+
+        result = self.service.register_playing_time(raw_title, raw_minutes)
+        self._finalize_result(result, rollback_fn=rollback)
+
     def _handle_option(self, option: str) -> None:
         if option == "1":
             self._handle_add_game()
@@ -192,6 +214,8 @@ class LibraryCLI:
             self._handle_remove_tag()
         elif option == "6":
             self._handle_update_status()
+        elif option == "7":
+            self._handle_register_playing_time()
 
     def run(self) -> int:
         load_result = self.storage.load()

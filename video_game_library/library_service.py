@@ -167,3 +167,30 @@ class LibraryService:
 
         game.status = target_status
         return ServiceResult(ok=True, message=messages.MSG_STATUS_UPDATED, changed=True)
+
+    def register_playing_time(self, raw_title: str, raw_minutes: str) -> ServiceResult:
+        game = self.find_game_by_title(raw_title)
+        if game is None:
+            return ServiceResult(ok=False, message=messages.ERR_GAME_NOT_FOUND)
+
+        if game.status in (GameStatus.COMPLETED, GameStatus.ABANDONED):
+            return ServiceResult(
+                ok=False, message=messages.ERR_REGISTER_TIME_REQUIRES_PLAYING
+            )
+
+        valid, err_msg, minutes = validators.validate_session_minutes(raw_minutes)
+        if not valid or minutes is None:
+            return ServiceResult(ok=False, message=err_msg)
+
+        if game.playing_time + minutes > validators.MAX_TOTAL_PLAYING_TIME:
+            return ServiceResult(
+                ok=False, message=messages.ERR_MAX_PLAYING_TIME_EXCEEDED
+            )
+
+        game.playing_time += minutes
+        if game.status == GameStatus.NOT_STARTED:
+            game.status = GameStatus.PLAYING
+
+        return ServiceResult(
+            ok=True, message=messages.MSG_PLAYING_TIME_REGISTERED, changed=True
+        )
