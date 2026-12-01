@@ -3,10 +3,11 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+import runpy
 import pytest
 
 from video_game_library import main as main_mod, messages, validators
-from video_game_library.cli import LibraryCLI
+from video_game_library.cli import LibraryCLI, main as cli_main
 from video_game_library.library_service import LibraryService
 from video_game_library.models import GameStatus, VideoGame
 from video_game_library.storage import StorageManager
@@ -37,7 +38,6 @@ def test_wb_iter1_storage_validation_branches_and_write_error(
 ) -> None:
     sm = StorageManager(tmp_path / "lib.json")
 
-    # Root not dict or wrong keys
     sm.file_path.write_text("[]", encoding="utf-8")
     assert sm.load().status == "invalid_data"
     sm.file_path.write_text('{"games": [], "extra": 1}', encoding="utf-8")
@@ -214,7 +214,6 @@ def test_wb_iter1_storage_validation_branches_and_write_error(
         }
     )
 
-    # Duplicate titles case-insensitively in JSON
     sm.file_path.write_text(
         json.dumps(
             {
@@ -242,17 +241,26 @@ def test_wb_iter1_storage_validation_branches_and_write_error(
     )
     assert sm.load().status == "invalid_data"
 
-    # Simulate OSError during save
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr("os.replace", lambda _src, _dst: (_ for _ in ()).throw(OSError("disk full")))
+        mp.setattr(
+            "os.replace",
+            lambda _src, _dst: (_ for _ in ()).throw(OSError("disk full")),
+        )
         assert sm.save([VideoGame(title="Portal")]) is False
 
 
 def test_wb_iter1_service_search_sort_and_validators() -> None:
     assert validators.parse_strict_int("-5") == -5
-    assert validators.validate_rating_input("abc")[1] == messages.ERR_RATING_NOT_INT
-    assert validators.validate_rating_input("12")[1] == messages.ERR_RATING_RANGE
-    assert validators.validate_favourite_option("3")[1] == messages.ERR_INVALID_FAVOURITE_OPTION
+    assert (
+        validators.validate_rating_input("abc")[1] == messages.ERR_RATING_NOT_INT
+    )
+    assert (
+        validators.validate_rating_input("12")[1] == messages.ERR_RATING_RANGE
+    )
+    assert (
+        validators.validate_favourite_option("3")[1]
+        == messages.ERR_INVALID_FAVOURITE_OPTION
+    )
 
     g1 = VideoGame(
         title="Braid",
@@ -272,18 +280,40 @@ def test_wb_iter1_service_search_sort_and_validators() -> None:
     )
     svc = LibraryService([g1, g2])
 
-    # Search filter errors and no-match branch
-    assert svc.search_games("", "", "BadStatus", "", "").message == messages.ERR_INVALID_STATUS
-    assert svc.search_games("", "", "", "0", "").message == messages.ERR_MIN_RATING_RANGE
-    assert svc.search_games("", "", "", "11", "").message == messages.ERR_MIN_RATING_RANGE
-    assert svc.search_games("", "", "", "", "maybe").message == messages.ERR_INVALID_FAVOURITE_FILTER
-    assert svc.search_games("zzz", "", "", "", "").message == messages.MSG_NO_MATCHING_GAMES
-    assert svc.search_games("", "zzz", "", "", "").message == messages.MSG_NO_MATCHING_GAMES
-    assert svc.search_games("", "", "Completed", "", "").message == messages.MSG_NO_MATCHING_GAMES
-    assert svc.search_games("", "", "", "9", "").message == messages.MSG_NO_MATCHING_GAMES
+    assert (
+        svc.search_games("", "", "BadStatus", "", "").message
+        == messages.ERR_INVALID_STATUS
+    )
+    assert (
+        svc.search_games("", "", "", "0", "").message
+        == messages.ERR_MIN_RATING_RANGE
+    )
+    assert (
+        svc.search_games("", "", "", "11", "").message
+        == messages.ERR_MIN_RATING_RANGE
+    )
+    assert (
+        svc.search_games("", "", "", "", "maybe").message
+        == messages.ERR_INVALID_FAVOURITE_FILTER
+    )
+    assert (
+        svc.search_games("zzz", "", "", "", "").message
+        == messages.MSG_NO_MATCHING_GAMES
+    )
+    assert (
+        svc.search_games("", "zzz", "", "", "").message
+        == messages.MSG_NO_MATCHING_GAMES
+    )
+    assert (
+        svc.search_games("", "", "Completed", "", "").message
+        == messages.MSG_NO_MATCHING_GAMES
+    )
+    assert (
+        svc.search_games("", "", "", "9", "").message
+        == messages.MSG_NO_MATCHING_GAMES
+    )
     assert svc.search_games("", "", "", "", "Y").lines == [g2.format_line()]
 
-    # Sort options 1 and 3 (option 2 already tested in black-box)
     s1 = svc.list_and_sort_games("1")
     assert s1.lines is not None and s1.lines[0].startswith("Abzu |")
     s3 = svc.list_and_sort_games("3")
@@ -316,3 +346,158 @@ def test_wb_iter1_cli_early_exits_and_eof(tmp_path: Path) -> None:
     with pytest.raises(StopIteration):
         cli.run()
     assert outputs.count(messages.ERR_GAME_NOT_FOUND) == 8
+
+
+def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
+    db = tmp_path / "iter2.json"
+    sm = StorageManager(db)
+
+    # main.py __main__ execution
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("sys.argv", ["video_game_library.main", str(db)])
+        mp.setattr("sys.stdin", io.StringIO("0\n"))
+        mp.setattr("sys.stdout", io.StringIO())
+        with pytest.raises(SystemExit) as exc:
+            runpy.run_module("video_game_library.main", run_name="__main__")
+        assert exc.value.code == 0
+
+    # cli_main with default argv and EOF
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("sys.argv", ["cli"])
+        mp.setattr(
+            "video_game_library.cli.DEFAULT_STORAGE_PATH",
+            tmp_path / "default_cli.json",
+        )
+        out_eof = io.StringIO()
+        with pytest.raises(EOFError):
+            cli_main(stdin=io.StringIO("1\n"), stdout=out_eof)
+        assert messages.MSG_NO_SAVED_LIBRARY in out_eof.getvalue()
+
+    # storage exists() raising OSError
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            Path,
+            "exists",
+            lambda _self: (_ for _ in ()).throw(OSError("stat failed")),
+        )
+        assert sm.load().status == "read_error"
+
+    # storage save() raising OSError and unlink() also raising OSError
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            "os.fsync",
+            lambda _fd: (_ for _ in ()).throw(OSError("fsync failed")),
+        )
+        mp.setattr(
+            Path,
+            "unlink",
+            lambda _self, missing_ok=False: (_ for _ in ()).throw(
+                OSError("unlink failed")
+            ),
+        )
+        assert sm.save([VideoGame(title="TestGame")]) is False
+
+    # storage save() failing before temp_path is created
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            Path,
+            "mkdir",
+            lambda _self, parents=False, exist_ok=False: (_ for _ in ()).throw(
+                OSError("mkdir failed")
+            ),
+        )
+        assert sm.save([VideoGame(title="TestGame")]) is False
+
+    # Direct service edge branches
+    svc = LibraryService()
+    assert svc.add_game("") .ok is False
+    assert svc.add_game("GameA").ok is True
+    assert svc.add_game("gamea").ok is False
+    assert svc.rename_game("Missing", "New").ok is False
+    assert svc.rename_game("GameA", "").ok is False
+    assert svc.rename_game("GameA", "GameA").message == messages.MSG_TITLE_UNCHANGED
+    assert svc.add_game("GameB").ok is True
+    assert svc.rename_game("GameB", "gamea").message == messages.ERR_TITLE_DUPLICATE
+    assert svc.confirm_and_remove_game("Missing", "y").ok is False
+    assert svc.confirm_and_remove_game("GameB", "x").message == messages.ERR_INVALID_YN
+    assert svc.confirm_and_remove_game("GameB", "n").message == messages.MSG_OPERATION_CANCELLED
+    assert svc.confirm_and_remove_game("GameB", "y").message == messages.MSG_GAME_REMOVED
+
+    assert svc.add_tag("Missing", "t").ok is False
+    assert svc.add_tag("GameA", "").ok is False
+    assert svc.add_tag("GameA", "x" * 31).ok is False
+    assert svc.add_tag("GameA", "RPG").ok is True
+    assert svc.add_tag("GameA", "rpg").ok is False
+    assert svc.remove_tag("Missing", "RPG").ok is False
+    assert svc.remove_tag("GameA", "").ok is False
+    assert svc.remove_tag("GameA", "None").ok is False
+    assert svc.remove_tag("GameA", "rpg").ok is True
+
+    assert svc.update_game_status("Missing", "Playing").ok is False
+    assert svc.update_game_status("GameA", "Bad").ok is False
+    assert svc.update_game_status("GameA", "Not started").ok is True
+    assert svc.update_game_status("GameA", "Playing").ok is False
+    assert svc.update_game_status("GameA", "Completed").ok is False
+
+    assert svc.register_playing_time("Missing", "10").ok is False
+    assert svc.register_playing_time("GameA", "bad").ok is False
+    assert svc.register_playing_time("GameA", "1500").ok is False
+    assert svc.register_playing_time("GameA", "90").ok is True
+    assert svc.update_game_status("GameA", "Completed").ok is True
+    assert svc.register_playing_time("GameA", "10").ok is False
+    assert svc.update_game_status("GameA", "Playing").ok is True
+    assert svc.register_playing_time("GameA", "100000").ok is False
+
+    assert svc.rate_game("Missing", "8").ok is False
+    g_unstarted = VideoGame(title="Unstarted")
+    svc.games.append(g_unstarted)
+    assert svc.rate_game("Unstarted", "8").ok is False
+    assert svc.rate_game("GameA", "bad").ok is False
+    assert svc.rate_game("GameA", "20").ok is False
+    assert svc.rate_game("GameA", "0").message == messages.MSG_NO_RATING_TO_REMOVE
+    assert svc.rate_game("GameA", "8").ok is True
+    assert svc.rate_game("GameA", "0").message == messages.MSG_RATING_REMOVED
+
+    assert svc.manage_favourite("Missing", "1").ok is False
+    assert svc.manage_favourite("GameA", "bad").ok is False
+    assert svc.manage_favourite("GameA", "1").ok is True
+    assert svc.manage_favourite("GameA", "1").ok is True
+    assert svc.manage_favourite("GameA", "2").ok is True
+    assert svc.manage_favourite("GameA", "2").ok is True
+
+    assert svc.update_game_status("GameA", "Not started", "bad").ok is False
+    assert svc.update_game_status("GameA", "Not started", "n").ok is True
+    assert svc.update_game_status("GameA", "Not started", "y").ok is True
+
+    # Single most played game statistics
+    svc_stats = LibraryService(
+        [
+            VideoGame(
+                title="SoloTop",
+                status=GameStatus.PLAYING,
+                playing_time=500,
+                rating=None,
+            )
+        ]
+    )
+    stats_res = svc_stats.get_statistics()
+    assert stats_res.lines is not None
+    assert "Most played game: SoloTop" in stats_res.lines
+    assert "Average rating: N/A" in stats_res.lines
+
+    # CLI _finalize_result with rollback_fn=None and remove rollback when already present
+    cli = LibraryCLI(
+        storage=sm,
+        input_fn=lambda _p: "0",
+        output_fn=lambda _l: None,
+    )
+    cli._finalize_result(
+        LibraryService([VideoGame(title="X")]).search_games("X", "", "", "", ""),
+        rollback_fn=None,
+    )
+    g_keep = VideoGame(title="KeepPresent")
+    cli._sync_games([g_keep])
+    cli._finalize_result(
+        LibraryService([]).add_game("Invalid"),
+        rollback_fn=lambda: None,
+    )
