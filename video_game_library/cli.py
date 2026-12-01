@@ -73,7 +73,11 @@ class LibraryCLI:
                 self.output_fn(messages.ERR_UNABLE_TO_SAVE)
                 return
 
-        self.output_fn(result.message)
+        if result.lines:
+            for line in result.lines:
+                self.output_fn(line)
+        if result.message:
+            self.output_fn(result.message)
 
     def _handle_add_game(self) -> None:
         raw_title = self._prompt("Enter game title")
@@ -237,6 +241,33 @@ class LibraryCLI:
         result = self.service.manage_favourite(raw_title, raw_option)
         self._finalize_result(result, rollback_fn=rollback)
 
+    def _handle_search_games(self) -> None:
+        raw_title = self._prompt("Enter title text")
+        raw_tag = self._prompt("Enter tag text")
+        raw_status = self._prompt("Enter status")
+        raw_min_rating = self._prompt("Enter minimum rating")
+        raw_favourite = self._prompt("Enter favourite filter (Y/N)")
+
+        result = self.service.search_games(
+            raw_title, raw_tag, raw_status, raw_min_rating, raw_favourite
+        )
+        self._finalize_result(result)
+
+    def _handle_list_and_sort(self) -> None:
+        if not self.games:
+            self.output_fn(messages.MSG_LIBRARY_EMPTY)
+            return
+
+        raw_sort = self._prompt(
+            "Select sorting option (1: Title, 2: Rating, 3: Playing time)"
+        )
+        result = self.service.list_and_sort_games(raw_sort)
+        self._finalize_result(result)
+
+    def _handle_statistics(self) -> None:
+        result = self.service.get_statistics()
+        self._finalize_result(result)
+
     def _handle_option(self, option: str) -> None:
         if option == "1":
             self._handle_add_game()
@@ -256,6 +287,12 @@ class LibraryCLI:
             self._handle_rate_game()
         elif option == "9":
             self._handle_manage_favourites()
+        elif option == "10":
+            self._handle_search_games()
+        elif option == "11":
+            self._handle_list_and_sort()
+        elif option == "12":
+            self._handle_statistics()
 
     def run(self) -> int:
         load_result = self.storage.load()
