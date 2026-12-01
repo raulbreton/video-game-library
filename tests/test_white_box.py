@@ -501,3 +501,61 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
         LibraryService([]).add_game("Invalid"),
         rollback_fn=lambda: None,
     )
+
+
+def test_wb_iter3_final_branches(tmp_path: Path) -> None:
+    # 1. library_service.py line 341: sort by rating ("2") with equal ratings & unrated
+    svc_sort = LibraryService(
+        [
+            VideoGame(title="Zed", status=GameStatus.PLAYING, rating=8, playing_time=10),
+            VideoGame(title="Ana", status=GameStatus.PLAYING, rating=8, playing_time=20),
+            VideoGame(title="UnratedGame", status=GameStatus.NOT_STARTED, rating=None, playing_time=0),
+        ]
+    )
+    sorted_res = svc_sort.list_and_sort_games("2")
+    assert sorted_res.ok is True
+    assert sorted_res.lines is not None
+    assert [line.split(" | ")[0] for line in sorted_res.lines] == [
+        "Ana",
+        "Zed",
+        "UnratedGame",
+    ]
+
+    # 2. cli.py 71->73: _finalize_result with rollback_fn=None when changed=False
+    cli_plain = LibraryCLI(
+        storage=StorageManager(tmp_path / "plain.json"),
+        input_fn=lambda _p: "0",
+        output_fn=lambda _l: None,
+    )
+    unchanged_res = LibraryService([VideoGame(title="Same")]).rename_game("Same", "Same")
+    cli_plain._finalize_result(unchanged_res, rollback_fn=None)
+
+    # 3. cli.py 121: rollback after remove when removed_game is already in self.games
+    class AlwaysFailStorage(StorageManager):
+        def save(self, games: list[VideoGame]) -> bool:
+            return False
+
+    seq_in = iter(["Target", "y"])
+    out_log: list[str] = []
+    cli_rem3 = LibraryCLI(
+        storage=AlwaysFailStorage(tmp_path / "always_fail2.json"),
+        input_fn=lambda _p: next(seq_in),
+        output_fn=out_log.append,
+    )
+    target_game = VideoGame(title="Target")
+    cli_rem3._sync_games([target_game])
+
+    def reinsert_and_fail(_games: list[VideoGame]) -> bool:
+        if target_game not in cli_rem3.games:
+            cli_rem3.games.append(target_game)
+        return False
+
+    cli_rem3.storage.save = reinsert_and_fail  # type: ignore[method-assign]
+    cli_rem3._handle_remove_game()
+    assert messages.ERR_UNABLE_TO_SAVE in out_log
+    assert target_game in cli_rem3.games
+
+    # 4. EOFError propagation on empty stdin in cli_main
+    eof_out = io.StringIO()
+    with pytest.raises(EOFError):
+        cli_main([str(tmp_path / "eof_main.json")], stdin=io.StringIO(""), stdout=eof_out)
