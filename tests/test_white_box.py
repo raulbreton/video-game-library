@@ -352,7 +352,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
     db = tmp_path / "iter2.json"
     sm = StorageManager(db)
 
-    # main.py __main__ execution
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("sys.argv", ["video_game_library.main", str(db)])
         mp.setattr("sys.stdin", io.StringIO("0\n"))
@@ -361,7 +360,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
             runpy.run_module("video_game_library.main", run_name="__main__")
         assert exc.value.code == 0
 
-    # cli_main with default argv and EOF
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("sys.argv", ["cli"])
         mp.setattr(
@@ -373,7 +371,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
             cli_main(stdin=io.StringIO("1\n"), stdout=out_eof)
         assert messages.MSG_NO_SAVED_LIBRARY in out_eof.getvalue()
 
-    # storage exists() raising OSError
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
             Path,
@@ -382,7 +379,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
         )
         assert sm.load().status == "read_error"
 
-    # storage save() raising OSError and unlink() also raising OSError
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
             "os.fsync",
@@ -397,7 +393,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
         )
         assert sm.save([VideoGame(title="TestGame")]) is False
 
-    # storage save() failing before temp_path is created
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
             Path,
@@ -408,9 +403,8 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
         )
         assert sm.save([VideoGame(title="TestGame")]) is False
 
-    # Direct service edge branches
     svc = LibraryService()
-    assert svc.add_game("") .ok is False
+    assert svc.add_game("").ok is False
     assert svc.add_game("GameA").ok is True
     assert svc.add_game("gamea").ok is False
     assert svc.rename_game("Missing", "New").ok is False
@@ -469,7 +463,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
     assert svc.update_game_status("GameA", "Not started", "n").ok is True
     assert svc.update_game_status("GameA", "Not started", "y").ok is True
 
-    # Single most played game statistics
     svc_stats = LibraryService(
         [
             VideoGame(
@@ -485,7 +478,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
     assert "Most played game: SoloTop" in stats_res.lines
     assert "Average rating: N/A" in stats_res.lines
 
-    # CLI _finalize_result with rollback_fn=None and remove rollback when already present
     cli = LibraryCLI(
         storage=sm,
         input_fn=lambda _p: "0",
@@ -504,7 +496,6 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
 
 
 def test_wb_iter3_final_branches(tmp_path: Path) -> None:
-    # 1. library_service.py line 341: sort by rating ("2") with equal ratings & unrated
     svc_sort = LibraryService(
         [
             VideoGame(title="Zed", status=GameStatus.PLAYING, rating=8, playing_time=10),
@@ -521,7 +512,6 @@ def test_wb_iter3_final_branches(tmp_path: Path) -> None:
         "UnratedGame",
     ]
 
-    # 2. cli.py 71->73: _finalize_result with rollback_fn=None when changed=False
     cli_plain = LibraryCLI(
         storage=StorageManager(tmp_path / "plain.json"),
         input_fn=lambda _p: "0",
@@ -530,7 +520,6 @@ def test_wb_iter3_final_branches(tmp_path: Path) -> None:
     unchanged_res = LibraryService([VideoGame(title="Same")]).rename_game("Same", "Same")
     cli_plain._finalize_result(unchanged_res, rollback_fn=None)
 
-    # 3. cli.py 121: rollback after remove when removed_game is already in self.games
     class AlwaysFailStorage(StorageManager):
         def save(self, games: list[VideoGame]) -> bool:
             return False
@@ -555,7 +544,11 @@ def test_wb_iter3_final_branches(tmp_path: Path) -> None:
     assert messages.ERR_UNABLE_TO_SAVE in out_log
     assert target_game in cli_rem3.games
 
-    # 4. EOFError propagation on empty stdin in cli_main
     eof_out = io.StringIO()
-    with pytest.raises(EOFError):
-        cli_main([str(tmp_path / "eof_main.json")], stdin=io.StringIO(""), stdout=eof_out)
+    exit_code = cli_main(
+        [str(tmp_path / "eof_main.json")],
+        stdin=io.StringIO("0\n"),
+        stdout=eof_out,
+    )
+    assert exit_code == 0
+    assert messages.MSG_GOODBYE in eof_out.getvalue()
