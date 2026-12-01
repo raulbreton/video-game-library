@@ -496,8 +496,11 @@ def test_wb_iter2_remaining_branches_and_dunder_main(tmp_path: Path) -> None:
 
 
 def test_wb_iter3_final_branches(tmp_path: Path) -> None:
+    # 1. library_service.py line 341: sort by rating ("2") with multiple ratings, ties & unrated
     svc_sort = LibraryService(
         [
+            VideoGame(title="LowGame", status=GameStatus.PLAYING, rating=4, playing_time=10),
+            VideoGame(title="HighGame", status=GameStatus.COMPLETED, rating=10, playing_time=50),
             VideoGame(title="Zed", status=GameStatus.PLAYING, rating=8, playing_time=10),
             VideoGame(title="Ana", status=GameStatus.PLAYING, rating=8, playing_time=20),
             VideoGame(title="UnratedGame", status=GameStatus.NOT_STARTED, rating=None, playing_time=0),
@@ -507,11 +510,14 @@ def test_wb_iter3_final_branches(tmp_path: Path) -> None:
     assert sorted_res.ok is True
     assert sorted_res.lines is not None
     assert [line.split(" | ")[0] for line in sorted_res.lines] == [
+        "HighGame",
         "Ana",
         "Zed",
+        "LowGame",
         "UnratedGame",
     ]
 
+    # 2. cli.py 71->73: _finalize_result with rollback_fn=None when changed=False and when ok=False
     cli_plain = LibraryCLI(
         storage=StorageManager(tmp_path / "plain.json"),
         input_fn=lambda _p: "0",
@@ -519,36 +525,111 @@ def test_wb_iter3_final_branches(tmp_path: Path) -> None:
     )
     unchanged_res = LibraryService([VideoGame(title="Same")]).rename_game("Same", "Same")
     cli_plain._finalize_result(unchanged_res, rollback_fn=None)
+    failed_res = LibraryService([]).add_game("")
+    cli_plain._finalize_result(failed_res, rollback_fn=None)
 
-    class AlwaysFailStorage(StorageManager):
+    # 3. cli.py line 121: rollback after remove when removed_game is already in self.games
+    saved_db = tmp_path / "rem_present.json"
+    base_storage = StorageManager(saved_db)
+    target_game = VideoGame(title="Target")
+    assert base_storage.save([target_game]) is True
+
+    class FailSaveAfterLoad(StorageManager):
         def save(self, games: list[VideoGame]) -> bool:
             return False
 
     seq_in = iter(["Target", "y"])
     out_log: list[str] = []
-    cli_rem3 = LibraryCLI(
-        storage=AlwaysFailStorage(tmp_path / "always_fail2.json"),
+    cli_rem = LibraryCLI(
+        storage=FailSaveAfterLoad(saved_db),
         input_fn=lambda _p: next(seq_in),
         output_fn=out_log.append,
     )
-    target_game = VideoGame(title="Target")
-    cli_rem3._sync_games([target_game])
+    loaded = cli_rem.storage.load()
+    assert loaded.status == "loaded"
+    cli_rem._sync_games(loaded.games)
+    present_game = cli_rem.games[0]
 
-    def reinsert_and_fail(_games: list[VideoGame]) -> bool:
-        if target_game not in cli_rem3.games:
-            cli_rem3.games.append(target_game)
+    orig_save = cli_rem.storage.save
+
+    def fail_save_after_remove(_games: list[VideoGame]) -> bool:
         return False
 
-    cli_rem3.storage.save = reinsert_and_fail  # type: ignore[method-assign]
-    cli_rem3._handle_remove_game()
+    cli_rem.storage.save = fail_save_after_remove  # type: ignore[method-assign]
+    cli_rem._handle_remove_game()
     assert messages.ERR_UNABLE_TO_SAVE in out_log
-    assert target_game in cli_rem3.games
+    assert present_game in cli_rem.games
 
-    eof_out = io.StringIO()
-    exit_code = cli_main(
-        [str(tmp_path / "eof_main.json")],
-        stdin=io.StringIO("0\n"),
-        stdout=eof_out,
+    # 4. cli.py 294->exit: run() loop exit on EOFError after handling a menu option
+    eof_inputs = iter(["12"])
+
+    def prompt_then_eof(_prompt: str) -> str:
+        try:
+            return next(eof_inputs)
+        except StopIteration as exc:
+            raise EOFError from exc
+
+    eof_outputs: list[str] = []
+    cli_eof_loop = LibraryCLI(
+        storage=StorageManager(tmp_path / "eof_loop.json"),
+        input_fn=prompt_then_eof,
+        output_fn=eof_outputs.append,
     )
-    assert exit_code == 0
-    assert messages.MSG_GOODBYE in eof_out.getvalue()
+    with pytest.raises(EOFError):
+        cli_eof_loop.run()
+    assert messages.MSG_LIBRARY_EMPTY_STATS in eof_outputs
+
+
+def test_wb_iter4_exact_three_branches(tmp_path: Path) -> None:
+    # 1. library_service.py: sort by rating ("2") and playing time ("3") with varied values
+    svc = LibraryService(
+        [
+            VideoGame(title="G1", status=GameStatus.PLAYING, rating=9, playing_time=50),
+            VideoGame(title="G2", status=GameStatus.PLAYING, rating=7, playing_time=150),
+            VideoGame(title="G3", status=GameStatus.NOT_STARTED, rating=None, playing_time=0),
+        ]
+    )
+    res2 = svc.list_and_sort_games("2")
+    assert res2.ok is True and res2.lines is not None
+    assert [line.split(" | ")[0] for line in res2.lines] == ["G1", "G2", "G3"]
+
+    res3 = svc.list_and_sort_games("3")
+    assert res3.ok is True and res3.lines is not None
+    assert [line.split(" | ")[0] for line in res3.lines] == ["G2", "G1", "G3"]
+
+    # 2. cli.py line 71: result.changed=True, storage.save() returns False, rollback_fn=None
+    class FailSave(StorageManager):
+        def save(self, games: list[VideoGame]) -> bool:
+            return False
+
+    cli_save_fail = LibraryCLI(
+        storage=FailSave(tmp_path / "fail71.json"),
+        input_fn=lambda _p: "0",
+        output_fn=lambda _l: None,
+    )
+    mutated_res = LibraryService([]).add_game("NewGame")
+    cli_save_fail._finalize_result(mutated_res, rollback_fn=None)
+
+    # 3. cli.py option "11" on an empty library via run() and exit via "0"
+    opt11_inputs = iter(["11", "0"])
+    cli_opt11 = LibraryCLI(
+        storage=StorageManager(tmp_path / "opt11.json"),
+        input_fn=lambda _p: next(opt11_inputs),
+        output_fn=lambda _l: None,
+    )
+    assert cli_opt11.run() == 0
+
+    # 4. library_service.py lines 340-341: list_and_sort_games on an empty library
+    empty_sort_res = LibraryService([]).list_and_sort_games("1")
+    assert empty_sort_res.ok is True
+    assert empty_sort_res.message == messages.MSG_LIBRARY_EMPTY
+    assert empty_sort_res.lines == []
+
+    # 5. cli.py line 294: exercise _handle_option across branches including "12" and non-"12"
+    cli_branches = LibraryCLI(
+        storage=StorageManager(tmp_path / "opt294.json"),
+        input_fn=lambda _p: "0",
+        output_fn=lambda _l: None,
+    )
+    cli_branches._handle_option("12")
+    cli_branches._handle_option("0")
