@@ -194,3 +194,56 @@ class LibraryService:
         return ServiceResult(
             ok=True, message=messages.MSG_PLAYING_TIME_REGISTERED, changed=True
         )
+
+    def rate_game(self, raw_title: str, raw_rating: str) -> ServiceResult:
+        game = self.find_game_by_title(raw_title)
+        if game is None:
+            return ServiceResult(ok=False, message=messages.ERR_GAME_NOT_FOUND)
+
+        if game.status == GameStatus.NOT_STARTED:
+            return ServiceResult(ok=False, message=messages.ERR_RATE_UNSTARTED_GAME)
+
+        valid, err_msg, rating_val = validators.validate_rating_input(raw_rating)
+        if not valid or rating_val is None:
+            return ServiceResult(ok=False, message=err_msg)
+
+        if rating_val == 0:
+            if game.rating is None:
+                return ServiceResult(
+                    ok=True, message=messages.MSG_NO_RATING_TO_REMOVE, changed=False
+                )
+            game.rating = None
+            return ServiceResult(
+                ok=True, message=messages.MSG_RATING_REMOVED, changed=True
+            )
+
+        game.rating = rating_val
+        return ServiceResult(ok=True, message=messages.MSG_GAME_RATED, changed=True)
+
+    def manage_favourite(self, raw_title: str, raw_option: str) -> ServiceResult:
+        game = self.find_game_by_title(raw_title)
+        if game is None:
+            return ServiceResult(ok=False, message=messages.ERR_GAME_NOT_FOUND)
+
+        valid, err_msg, option = validators.validate_favourite_option(raw_option)
+        if not valid or option is None:
+            return ServiceResult(ok=False, message=err_msg)
+
+        if option == "1":
+            if game.favourite:
+                return ServiceResult(
+                    ok=True, message=messages.MSG_ALREADY_FAVOURITE, changed=False
+                )
+            game.favourite = True
+            return ServiceResult(
+                ok=True, message=messages.MSG_ADDED_TO_FAVOURITES, changed=True
+            )
+
+        if not game.favourite:
+            return ServiceResult(
+                ok=True, message=messages.MSG_NOT_FAVOURITE, changed=False
+            )
+        game.favourite = False
+        return ServiceResult(
+            ok=True, message=messages.MSG_REMOVED_FROM_FAVOURITES, changed=True
+        )

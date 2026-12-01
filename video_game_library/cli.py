@@ -201,6 +201,42 @@ class LibraryCLI:
         result = self.service.register_playing_time(raw_title, raw_minutes)
         self._finalize_result(result, rollback_fn=rollback)
 
+    def _handle_rate_game(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        game = self.service.find_game_by_title(raw_title)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        if game.status == GameStatus.NOT_STARTED:
+            self.output_fn(messages.ERR_RATE_UNSTARTED_GAME)
+            return
+
+        raw_rating = self._prompt("Enter rating (1-10, or 0 to remove)")
+        old_rating = game.rating
+
+        def rollback() -> None:
+            game.rating = old_rating
+
+        result = self.service.rate_game(raw_title, raw_rating)
+        self._finalize_result(result, rollback_fn=rollback)
+
+    def _handle_manage_favourites(self) -> None:
+        raw_title = self._prompt("Enter game title")
+        game = self.service.find_game_by_title(raw_title)
+        if game is None:
+            self.output_fn(messages.ERR_GAME_NOT_FOUND)
+            return
+
+        raw_option = self._prompt("Enter 1 to mark as favourite or 2 to unmark")
+        old_favourite = game.favourite
+
+        def rollback() -> None:
+            game.favourite = old_favourite
+
+        result = self.service.manage_favourite(raw_title, raw_option)
+        self._finalize_result(result, rollback_fn=rollback)
+
     def _handle_option(self, option: str) -> None:
         if option == "1":
             self._handle_add_game()
@@ -216,6 +252,10 @@ class LibraryCLI:
             self._handle_update_status()
         elif option == "7":
             self._handle_register_playing_time()
+        elif option == "8":
+            self._handle_rate_game()
+        elif option == "9":
+            self._handle_manage_favourites()
 
     def run(self) -> int:
         load_result = self.storage.load()
